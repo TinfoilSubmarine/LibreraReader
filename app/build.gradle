@@ -5,6 +5,29 @@ plugins {
 
 def taskName = getGradle().getStartParameter().getTaskRequests().toString()
 
+// A local test build: -PappIdSuffix=.test. It installs beside the official app, may be signed
+// with the debug key, and has no google-services.json.
+def testBuild = project.hasProperty("appIdSuffix")
+def hasReleaseSigning = project.hasProperty("RELEASE_STORE_FILE") &&
+        project.hasProperty("RELEASE_STORE_PASSWORD") &&
+        project.hasProperty("RELEASE_KEY_ALIAS") &&
+        project.hasProperty("RELEASE_KEY_PASSWORD")
+
+// F-Droid's prebuild removes the plugin; the trailing marker takes this line with it.
+if (testBuild) { googleServices { missingGoogleServicesStrategy = com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy.IGNORE } } // googleServices
+
+// The fdroid flavour carries none of the Play-only keys, but the other flavours' blocks are
+// configured too. Define the missing ones so a test build does not need local secrets.
+if (testBuild) {
+    ['pro', 'librera', 'pdf_classic', 'ebooka', 'pdf_v2', 'tts_reader', 'epub_reader'].each { flavor ->
+        ['appGdriveKey', 'admobAppId', 'admobBannerId', 'admobFullId', 'admobRewardId'].each { key ->
+            def name = flavor + '_' + key
+            if (!project.hasProperty(name)) {
+                project.ext.set(name, "")
+            }
+        }
+    }
+}
 
 ext {
     FDroidCodeNumber = 7831
@@ -78,10 +101,12 @@ android {
 
     signingConfigs {
         release {
-            storeFile file(RELEASE_STORE_FILE)
-            storePassword RELEASE_STORE_PASSWORD
-            keyAlias RELEASE_KEY_ALIAS
-            keyPassword RELEASE_KEY_PASSWORD
+            if (hasReleaseSigning) {
+                storeFile file(RELEASE_STORE_FILE)
+                storePassword RELEASE_STORE_PASSWORD
+                keyAlias RELEASE_KEY_ALIAS
+                keyPassword RELEASE_KEY_PASSWORD
+            }
         }
     }
 
@@ -91,7 +116,16 @@ android {
             minifyEnabled = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             //shrinkResources = false
-            signingConfig = signingConfigs.release
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.release
+            } else if (testBuild) {
+                // A test APK: the package id already keeps it apart from the official build
+                signingConfig = signingConfigs.debug
+            } else {
+                throw new GradleException("Set RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, " +
+                        "RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD, or build a test APK with " +
+                        "-PappIdSuffix=.test")
+            }
             debuggable = false
         }
         debug {
@@ -124,6 +158,12 @@ android {
             minSdk = libs.versions.minSdk.get().toInteger()
             dimension = "version"
             applicationId = "com.foobnix.pro.pdf.reader"
+            // For a test build that installs beside the official F-Droid app:
+            // ./gradlew assembleFdroidRelease -PappIdSuffix=.test
+            if (project.hasProperty("appIdSuffix")) {
+                def suffix = project.property("appIdSuffix").toString()
+                applicationIdSuffix = suffix.startsWith(".") ? suffix : "." + suffix
+            }
             manifestPlaceholders = [
                     appName      : "Librera FD",
                     appIcon      : "@mipmap/icon_pdf_pro",
